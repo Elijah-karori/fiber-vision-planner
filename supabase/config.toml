@@ -1,0 +1,4 @@
+project_id = "gnmrpcqhfcvrpdvhiohm"
+
+[functions.optimize-network]
+verify_jwt = false
