@@ -1,6 +1,22 @@
-import React, { useState, useRef, useEffect } from 'react';
-import { Cable, Download, Upload, Settings, Trash2, Link, Sparkles, Info } from 'lucide-react';
+import React, { useState, useCallback } from 'react';
+import { Cable, Download, Settings, Trash2, Sparkles, Info } from 'lucide-react';
+import {
+  ReactFlow,
+  Background,
+  Controls,
+  MiniMap,
+  applyNodeChanges,
+  applyEdgeChanges,
+  addEdge,
+  Node,
+  Edge,
+  Connection,
+  NodeChange,
+  EdgeChange,
+} from '@xyflow/react';
+import '@xyflow/react/dist/style.css';
 import EquipmentLibrary from './EquipmentLibrary';
+import EquipmentNode from './EquipmentNode';
 import { supabase } from '@/integrations/supabase/client';
 
 interface Equipment {
@@ -33,111 +49,39 @@ interface NetworkDesignerProps {
   isPaidPlan: boolean;
 }
 
+const nodeTypes = {
+  equipment: EquipmentNode,
+};
+
 const NetworkDesigner: React.FC<NetworkDesignerProps> = ({ showNotification, isPaidPlan }) => {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [networkElements, setNetworkElements] = useState<NetworkElement[]>([]);
-  const [selectedElement, setSelectedElement] = useState<number | null>(null);
-  const [isDragging, setIsDragging] = useState(false);
-  const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
+  const [nodes, setNodes] = useState<Node[]>([]);
+  const [edges, setEdges] = useState<Edge[]>([]);
   const [showEquipmentLibrary, setShowEquipmentLibrary] = useState(false);
-  const [connectionMode, setConnectionMode] = useState(false);
-  const [firstSelectedForConnection, setFirstSelectedForConnection] = useState<number | null>(null);
-  const [hoveredElement, setHoveredElement] = useState<number | null>(null);
   const [isOptimizing, setIsOptimizing] = useState(false);
   const [optimizationResults, setOptimizationResults] = useState<any>(null);
   const [showOptimizationPanel, setShowOptimizationPanel] = useState(false);
 
-  useEffect(() => {
-    drawCanvas();
-  }, [networkElements, selectedElement]);
+  const onNodesChange = useCallback(
+    (changes: NodeChange[]) => setNodes((nds) => applyNodeChanges(changes, nds)),
+    []
+  );
 
-  const drawCanvas = () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
+  const onEdgesChange = useCallback(
+    (changes: EdgeChange[]) => setEdges((eds) => applyEdgeChanges(changes, eds)),
+    []
+  );
 
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+  const onConnect = useCallback(
+    (params: Connection) => {
+      setEdges((eds) => addEdge({ ...params, type: 'smoothstep', animated: true, style: { stroke: '#6366f1', strokeWidth: 3 } }, eds));
+      showNotification('Elements connected');
+    },
+    [showNotification]
+  );
 
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-    // Draw connections
-    networkElements.forEach(element => {
-      element.connections.forEach(connectedId => {
-        const connectedElement = networkElements.find(e => e.id === connectedId);
-        if (connectedElement) {
-          ctx.beginPath();
-          ctx.strokeStyle = '#6366f1';
-          ctx.lineWidth = 3;
-          ctx.moveTo(element.x, element.y);
-          ctx.lineTo(connectedElement.x, connectedElement.y);
-          ctx.stroke();
-        }
-      });
-    });
-
-    // Draw elements
-    networkElements.forEach(element => {
-      const isSelected = selectedElement === element.id;
-      
-      ctx.fillStyle = element.equipment.color;
-      ctx.strokeStyle = isSelected ? '#fbbf24' : '#1f2937';
-      ctx.lineWidth = isSelected ? 4 : 2;
-      
-      ctx.beginPath();
-      ctx.arc(element.x, element.y, 30, 0, 2 * Math.PI);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 12px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(element.type.substring(0, 3).toUpperCase(), element.x, element.y);
-
-      ctx.fillStyle = '#1f2937';
-      ctx.font = '11px sans-serif';
-      ctx.fillText(element.equipment.name.substring(0, 15), element.x, element.y + 45);
-    });
-  };
-
-  const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-
-    const rect = canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-
-    const clickedElement = networkElements.find(el => {
-      const distance = Math.sqrt(Math.pow(el.x - x, 2) + Math.pow(el.y - y, 2));
-      return distance < 30;
-    });
-
-    if (connectionMode && clickedElement) {
-      if (firstSelectedForConnection === null) {
-        setFirstSelectedForConnection(clickedElement.id);
-        showNotification('Select second element to connect', 'info');
-      } else {
-        if (firstSelectedForConnection !== clickedElement.id) {
-          const updatedElements = networkElements.map(el => {
-            if (el.id === firstSelectedForConnection) {
-              return { ...el, connections: [...el.connections, clickedElement.id] };
-            }
-            if (el.id === clickedElement.id) {
-              return { ...el, connections: [...el.connections, firstSelectedForConnection] };
-            }
-            return el;
-          });
-          setNetworkElements(updatedElements);
-          showNotification('Elements connected');
-        }
-        setConnectionMode(false);
-        setFirstSelectedForConnection(null);
-      }
-    } else {
-      setSelectedElement(clickedElement ? clickedElement.id : null);
-    }
-  };
+  const onNodeClick = useCallback((_event: React.MouseEvent, node: Node) => {
+    showNotification(`Selected: ${node.data.equipment.name}`, 'info');
+  }, [showNotification]);
 
   const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (connectionMode) return;
@@ -195,30 +139,32 @@ const NetworkDesigner: React.FC<NetworkDesignerProps> = ({ showNotification, isP
   };
 
   const addElementFromLibrary = (equipment: Equipment) => {
-    const newElement: NetworkElement = {
-      id: Date.now(),
-      type: equipment.type,
-      x: 450,
-      y: 350,
-      connections: [],
-      equipment: equipment,
-      calculatedPower: equipment.type === 'OLT' ? (equipment.txPower || 0) : 0
+    const newNode: Node = {
+      id: `node-${Date.now()}`,
+      type: 'equipment',
+      position: { x: Math.random() * 400 + 100, y: Math.random() * 300 + 100 },
+      data: {
+        equipment: equipment,
+        calculatedPower: equipment.type === 'OLT' ? (equipment.txPower || 0) : 0,
+      },
     };
-    setNetworkElements([...networkElements, newElement]);
+    setNodes((nds) => [...nds, newNode]);
     setShowEquipmentLibrary(false);
     showNotification(`${equipment.name} added to canvas`);
   };
 
-  const deleteSelectedElement = () => {
-    if (selectedElement !== null) {
-      setNetworkElements(prev => prev.filter(el => el.id !== selectedElement));
-      setSelectedElement(null);
-      showNotification('Element deleted', 'info');
-    }
-  };
+  const deleteSelectedNodes = useCallback(() => {
+    setNodes((nds) => nds.filter((node) => !node.selected));
+    setEdges((eds) => eds.filter((edge) => {
+      const sourceNode = nodes.find((n) => n.id === edge.source);
+      const targetNode = nodes.find((n) => n.id === edge.target);
+      return sourceNode && !sourceNode.selected && targetNode && !targetNode.selected;
+    }));
+    showNotification('Selected elements deleted', 'info');
+  }, [nodes, showNotification]);
 
   const calculateTotalCost = () => {
-    return networkElements.reduce((sum, el) => sum + el.equipment.price, 0);
+    return nodes.reduce((sum, node) => sum + (node.data.equipment?.price || 0), 0);
   };
 
   const exportDesign = () => {
@@ -226,7 +172,7 @@ const NetworkDesigner: React.FC<NetworkDesignerProps> = ({ showNotification, isP
       showNotification('Upgrade to Pro for export features', 'info');
       return;
     }
-    const data = JSON.stringify(networkElements, null, 2);
+    const data = JSON.stringify({ nodes, edges }, null, 2);
     const blob = new Blob([data], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -237,7 +183,7 @@ const NetworkDesigner: React.FC<NetworkDesignerProps> = ({ showNotification, isP
   };
 
   const optimizeNetwork = async () => {
-    if (networkElements.length === 0) {
+    if (nodes.length === 0) {
       showNotification('Add equipment to the canvas first', 'info');
       return;
     }
@@ -246,6 +192,16 @@ const NetworkDesigner: React.FC<NetworkDesignerProps> = ({ showNotification, isP
     setShowOptimizationPanel(true);
     
     try {
+      const networkElements = nodes.map(node => ({
+        id: node.id,
+        type: node.data.equipment.type,
+        x: node.position.x,
+        y: node.position.y,
+        connections: edges.filter(e => e.source === node.id || e.target === node.id).map(e => e.source === node.id ? e.target : e.source),
+        equipment: node.data.equipment,
+        calculatedPower: node.data.calculatedPower
+      }));
+
       const { data, error } = await supabase.functions.invoke('optimize-network', {
         body: {
           networkElements,
@@ -279,32 +235,20 @@ const NetworkDesigner: React.FC<NetworkDesignerProps> = ({ showNotification, isP
             Add Equipment
           </button>
           <button
-            onClick={() => {
-              setConnectionMode(!connectionMode);
-              setFirstSelectedForConnection(null);
-            }}
-            className={`px-6 py-3 rounded-lg font-semibold flex items-center gap-2 hover:shadow-lg transition-all ${
-              connectionMode ? 'bg-accent text-white' : 'bg-secondary text-foreground'
-            }`}
-          >
-            <Link size={20} />
-            {connectionMode ? 'Cancel Connect' : 'Connect Mode'}
-          </button>
-          <button
             onClick={optimizeNetwork}
-            disabled={isOptimizing || networkElements.length === 0}
+            disabled={isOptimizing || nodes.length === 0}
             className="px-6 py-3 bg-gradient-to-r from-purple-600 to-pink-600 text-white rounded-lg font-semibold flex items-center gap-2 hover:shadow-lg transition-all disabled:opacity-50"
           >
             <Sparkles size={20} className={isOptimizing ? 'animate-spin' : ''} />
             {isOptimizing ? 'Optimizing...' : 'AI Optimize'}
           </button>
-          {selectedElement && (
+          {nodes.some(n => n.selected) && (
             <button
-              onClick={deleteSelectedElement}
+              onClick={deleteSelectedNodes}
               className="px-6 py-3 bg-destructive text-white rounded-lg font-semibold flex items-center gap-2 hover:shadow-lg transition-all"
             >
               <Trash2 size={20} />
-              Delete
+              Delete Selected
             </button>
           )}
         </div>
@@ -326,18 +270,25 @@ const NetworkDesigner: React.FC<NetworkDesignerProps> = ({ showNotification, isP
             <Settings size={20} className="text-primary" />
             Equipment List
           </h3>
-          <div className="space-y-2 max-h-[650px] overflow-y-auto">
-            {networkElements.length === 0 ? (
+          <div className="space-y-2 max-h-[650px] overflow-y-auto pr-2">
+            {nodes.length === 0 ? (
               <p className="text-sm text-muted-foreground text-center py-8">
                 No equipment added yet
               </p>
             ) : (
-              networkElements.map((element) => (
+              nodes.map((node) => (
                 <div
-                  key={element.id}
-                  onClick={() => setSelectedElement(element.id)}
+                  key={node.id}
+                  onClick={() => {
+                    setNodes((nds) =>
+                      nds.map((n) => ({
+                        ...n,
+                        selected: n.id === node.id,
+                      }))
+                    );
+                  }}
                   className={`p-3 rounded-lg border-2 cursor-pointer transition-all ${
-                    selectedElement === element.id
+                    node.selected
                       ? 'border-primary bg-primary/10'
                       : 'border-border hover:border-primary/50'
                   }`}
@@ -345,15 +296,15 @@ const NetworkDesigner: React.FC<NetworkDesignerProps> = ({ showNotification, isP
                   <div className="flex items-center gap-2 mb-1">
                     <div
                       className="w-4 h-4 rounded-full"
-                      style={{ backgroundColor: element.equipment.color }}
+                      style={{ backgroundColor: node.data.equipment.color }}
                     />
-                    <span className="font-semibold text-sm">{element.type}</span>
+                    <span className="font-semibold text-sm">{node.data.equipment.type}</span>
                   </div>
                   <p className="text-xs text-muted-foreground truncate">
-                    {element.equipment.name}
+                    {node.data.equipment.name}
                   </p>
                   <p className="text-xs font-bold text-primary mt-1">
-                    ${element.equipment.price.toLocaleString()}
+                    ${node.data.equipment.price.toLocaleString()}
                   </p>
                 </div>
               ))
@@ -361,73 +312,38 @@ const NetworkDesigner: React.FC<NetworkDesignerProps> = ({ showNotification, isP
           </div>
         </div>
 
-        {/* Canvas */}
-        <div className="lg:col-span-3 bg-gradient-to-br from-gray-50 to-gray-100 rounded-xl p-6 relative">
-          <div className="bg-white rounded-lg shadow-lg overflow-hidden relative">
-            <canvas
-              ref={canvasRef}
-              width={900}
-              height={700}
-              className="w-full cursor-crosshair"
-              onClick={handleCanvasClick}
-              onMouseDown={handleMouseDown}
-              onMouseMove={handleMouseMove}
-              onMouseUp={handleMouseUp}
-              onMouseLeave={handleMouseUp}
+        {/* React Flow Canvas */}
+        <div className="lg:col-span-3 bg-gradient-to-br from-gray-50 to-gray-100 rounded-xl overflow-hidden shadow-lg" style={{ height: '700px' }}>
+          <ReactFlow
+            nodes={nodes}
+            edges={edges}
+            onNodesChange={onNodesChange}
+            onEdgesChange={onEdgesChange}
+            onConnect={onConnect}
+            onNodeClick={onNodeClick}
+            nodeTypes={nodeTypes}
+            fitView
+            className="bg-white"
+          >
+            <Background color="#e2e8f0" gap={16} />
+            <Controls />
+            <MiniMap
+              nodeColor={(node) => node.data.equipment.color}
+              className="bg-white border-2 border-border rounded-lg"
             />
-            
-            {/* Hover Tooltip */}
-            {hoveredElement && networkElements.find(el => el.id === hoveredElement) && (
-              <div className="absolute top-4 left-4 bg-white rounded-lg shadow-xl p-3 border-2 border-primary max-w-xs">
-                {(() => {
-                  const element = networkElements.find(el => el.id === hoveredElement);
-                  if (!element) return null;
-                  return (
-                    <>
-                      <div className="flex items-center gap-2 mb-2">
-                        <div
-                          className="w-4 h-4 rounded-full"
-                          style={{ backgroundColor: element.equipment.color }}
-                        />
-                        <span className="font-bold">{element.equipment.name}</span>
-                      </div>
-                      <div className="text-xs space-y-1">
-                        <p><strong>Type:</strong> {element.type}</p>
-                        <p><strong>Manufacturer:</strong> {element.equipment.manufacturer}</p>
-                        {element.equipment.txPower && (
-                          <p><strong>TX Power:</strong> {element.equipment.txPower} dBm</p>
-                        )}
-                        {element.equipment.rxSensitivity && (
-                          <p><strong>RX Sensitivity:</strong> {element.equipment.rxSensitivity} dBm</p>
-                        )}
-                        {element.equipment.ports && (
-                          <p><strong>Ports:</strong> {element.equipment.ports}</p>
-                        )}
-                        {element.equipment.ratio && (
-                          <p><strong>Ratio:</strong> 1:{element.equipment.ratio}</p>
-                        )}
-                        <p className="text-primary font-bold mt-2">
-                          ${element.equipment.price.toLocaleString()}
-                        </p>
-                      </div>
-                    </>
-                  );
-                })()}
-              </div>
-            )}
-          </div>
+          </ReactFlow>
         </div>
       </div>
 
       <div className="grid md:grid-cols-3 gap-4">
         <div className="bg-blue-50 rounded-xl p-6">
           <div className="text-sm text-muted-foreground">Total Elements</div>
-          <div className="text-3xl font-bold text-primary">{networkElements.length}</div>
+          <div className="text-3xl font-bold text-primary">{nodes.length}</div>
         </div>
         <div className="bg-purple-50 rounded-xl p-6">
           <div className="text-sm text-muted-foreground">Connections</div>
           <div className="text-3xl font-bold text-accent">
-            {networkElements.reduce((sum, el) => sum + el.connections.length, 0) / 2}
+            {edges.length}
           </div>
         </div>
         <div className="bg-green-50 rounded-xl p-6">
