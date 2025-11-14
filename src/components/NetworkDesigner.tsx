@@ -80,63 +80,9 @@ const NetworkDesigner: React.FC<NetworkDesignerProps> = ({ showNotification, isP
   );
 
   const onNodeClick = useCallback((_event: React.MouseEvent, node: Node) => {
-    showNotification(`Selected: ${node.data.equipment.name}`, 'info');
+    const equipment = node.data.equipment as Equipment;
+    showNotification(`Selected: ${equipment.name}`, 'info');
   }, [showNotification]);
-
-  const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (connectionMode) return;
-    
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-
-    const rect = canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-
-    const clickedElement = networkElements.find(el => {
-      const distance = Math.sqrt(Math.pow(el.x - x, 2) + Math.pow(el.y - y, 2));
-      return distance < 30;
-    });
-
-    if (clickedElement) {
-      setIsDragging(true);
-      setSelectedElement(clickedElement.id);
-      setDragOffset({
-        x: x - clickedElement.x,
-        y: y - clickedElement.y
-      });
-    }
-  };
-
-  const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-
-    const rect = canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-
-    // Find hovered element
-    const hoveredEl = networkElements.find(el => {
-      const distance = Math.sqrt(Math.pow(el.x - x, 2) + Math.pow(el.y - y, 2));
-      return distance < 30;
-    });
-    setHoveredElement(hoveredEl ? hoveredEl.id : null);
-
-    if (!isDragging || selectedElement === null) return;
-
-    setNetworkElements(prevElements =>
-      prevElements.map(el =>
-        el.id === selectedElement
-          ? { ...el, x: x - dragOffset.x, y: y - dragOffset.y }
-          : el
-      )
-    );
-  };
-
-  const handleMouseUp = () => {
-    setIsDragging(false);
-  };
 
   const addElementFromLibrary = (equipment: Equipment) => {
     const newNode: Node = {
@@ -164,7 +110,10 @@ const NetworkDesigner: React.FC<NetworkDesignerProps> = ({ showNotification, isP
   }, [nodes, showNotification]);
 
   const calculateTotalCost = () => {
-    return nodes.reduce((sum, node) => sum + (node.data.equipment?.price || 0), 0);
+    return nodes.reduce((sum, node) => {
+      const equipment = node.data.equipment as Equipment;
+      return sum + (equipment?.price || 0);
+    }, 0);
   };
 
   const exportDesign = () => {
@@ -192,15 +141,18 @@ const NetworkDesigner: React.FC<NetworkDesignerProps> = ({ showNotification, isP
     setShowOptimizationPanel(true);
     
     try {
-      const networkElements = nodes.map(node => ({
-        id: node.id,
-        type: node.data.equipment.type,
-        x: node.position.x,
-        y: node.position.y,
-        connections: edges.filter(e => e.source === node.id || e.target === node.id).map(e => e.source === node.id ? e.target : e.source),
-        equipment: node.data.equipment,
-        calculatedPower: node.data.calculatedPower
-      }));
+      const networkElements = nodes.map(node => {
+        const equipment = node.data.equipment as Equipment;
+        return {
+          id: node.id,
+          type: equipment.type,
+          x: node.position.x,
+          y: node.position.y,
+          connections: edges.filter(e => e.source === node.id || e.target === node.id).map(e => e.source === node.id ? e.target : e.source),
+          equipment: equipment,
+          calculatedPower: node.data.calculatedPower
+        };
+      });
 
       const { data, error } = await supabase.functions.invoke('optimize-network', {
         body: {
@@ -276,38 +228,41 @@ const NetworkDesigner: React.FC<NetworkDesignerProps> = ({ showNotification, isP
                 No equipment added yet
               </p>
             ) : (
-              nodes.map((node) => (
-                <div
-                  key={node.id}
-                  onClick={() => {
-                    setNodes((nds) =>
-                      nds.map((n) => ({
-                        ...n,
-                        selected: n.id === node.id,
-                      }))
-                    );
-                  }}
-                  className={`p-3 rounded-lg border-2 cursor-pointer transition-all ${
-                    node.selected
-                      ? 'border-primary bg-primary/10'
-                      : 'border-border hover:border-primary/50'
-                  }`}
-                >
-                  <div className="flex items-center gap-2 mb-1">
-                    <div
-                      className="w-4 h-4 rounded-full"
-                      style={{ backgroundColor: node.data.equipment.color }}
-                    />
-                    <span className="font-semibold text-sm">{node.data.equipment.type}</span>
+              nodes.map((node) => {
+                const equipment = node.data.equipment as Equipment;
+                return (
+                  <div
+                    key={node.id}
+                    onClick={() => {
+                      setNodes((nds) =>
+                        nds.map((n) => ({
+                          ...n,
+                          selected: n.id === node.id,
+                        }))
+                      );
+                    }}
+                    className={`p-3 rounded-lg border-2 cursor-pointer transition-all ${
+                      node.selected
+                        ? 'border-primary bg-primary/10'
+                        : 'border-border hover:border-primary/50'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 mb-1">
+                      <div
+                        className="w-4 h-4 rounded-full"
+                        style={{ backgroundColor: equipment.color }}
+                      />
+                      <span className="font-semibold text-sm">{equipment.type}</span>
+                    </div>
+                    <p className="text-xs text-muted-foreground truncate">
+                      {equipment.name}
+                    </p>
+                    <p className="text-xs font-bold text-primary mt-1">
+                      ${equipment.price.toLocaleString()}
+                    </p>
                   </div>
-                  <p className="text-xs text-muted-foreground truncate">
-                    {node.data.equipment.name}
-                  </p>
-                  <p className="text-xs font-bold text-primary mt-1">
-                    ${node.data.equipment.price.toLocaleString()}
-                  </p>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>
@@ -328,7 +283,10 @@ const NetworkDesigner: React.FC<NetworkDesignerProps> = ({ showNotification, isP
             <Background color="#e2e8f0" gap={16} />
             <Controls />
             <MiniMap
-              nodeColor={(node) => node.data.equipment.color}
+              nodeColor={(node) => {
+                const equipment = node.data.equipment as Equipment;
+                return equipment.color;
+              }}
               className="bg-white border-2 border-border rounded-lg"
             />
           </ReactFlow>
