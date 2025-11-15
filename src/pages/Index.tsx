@@ -12,6 +12,7 @@ const Index = () => {
   const [showToast, setShowToast] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
   const [toastType, setToastType] = useState<'success' | 'error' | 'info'>('success');
+  const [testMode, setTestMode] = useState(false);
 
   const showNotification = (message: string, type: 'success' | 'error' | 'info' = 'success') => {
     setToastMessage(message);
@@ -38,13 +39,26 @@ const Index = () => {
               </h1>
               <p className="text-muted-foreground mt-2 text-lg">Professional fiber optic network planning</p>
             </div>
-            <div>
-              {isPaidPlan ? (
+            <div className="flex items-center gap-3">
+              <button
+                onClick={() => {
+                  setTestMode(!testMode);
+                  if (!testMode) {
+                    showNotification('Test mode enabled - Pro features unlocked', 'info');
+                  } else {
+                    showNotification('Test mode disabled', 'info');
+                  }
+                }}
+                className="px-4 py-2 rounded-lg text-sm font-semibold bg-secondary hover:bg-secondary/80 transition-all border-2 border-border"
+              >
+                {testMode ? '🔓 Test Mode ON' : '🔒 Enable Test Mode'}
+              </button>
+              {isPaidPlan || testMode ? (
                 <div className="px-6 py-4 rounded-xl font-semibold flex items-center gap-3 bg-gradient-to-r from-yellow-400 to-orange-500 text-white shadow-lg">
                   <Crown size={24} />
                   <div>
                     <div>Pro Plan Active</div>
-                    <div className="text-xs opacity-90">Full access</div>
+                    <div className="text-xs opacity-90">{testMode ? 'Test Mode' : 'Full access'}</div>
                   </div>
                 </div>
               ) : (
@@ -87,7 +101,7 @@ const Index = () => {
               </button>
               <button
                 onClick={() => {
-                  if (!isPaidPlan) {
+                  if (!isPaidPlan && !testMode) {
                     showNotification('Upgrade to Pro for GIS mapping', 'info');
                     setShowPayment(true);
                   } else {
@@ -98,11 +112,11 @@ const Index = () => {
                   activeTab === 'gis'
                     ? 'bg-gradient-to-r from-primary to-accent text-white shadow-lg'
                     : 'text-muted-foreground hover:bg-secondary'
-                } ${!isPaidPlan ? 'opacity-50' : ''}`}
+                } ${!isPaidPlan && !testMode ? 'opacity-50' : ''}`}
               >
                 <MapPin size={24} />
                 GIS Mapping
-                {!isPaidPlan && <Crown size={18} className="text-yellow-500" />}
+                {!isPaidPlan && !testMode && <Crown size={18} className="text-yellow-500" />}
               </button>
             </div>
           </div>
@@ -114,7 +128,7 @@ const Index = () => {
             {activeTab === 'designer' && (
               <NetworkDesigner showNotification={showNotification} isPaidPlan={isPaidPlan} />
             )}
-            {activeTab === 'gis' && isPaidPlan && (
+            {activeTab === 'gis' && (isPaidPlan || testMode) && (
               <div className="text-center py-20">
                 <MapPin size={64} className="mx-auto text-primary mb-4" />
                 <h3 className="text-2xl font-bold mb-2">GIS Mapping</h3>
