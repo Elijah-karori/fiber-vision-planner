@@ -43,6 +43,21 @@ const Index = () => {
             <div className="flex items-center gap-3">
               <button
                 onClick={() => {
+                  if (!isPaidPlan && !testMode) {
+                    showNotification('Upgrade to Pro for GIS mapping', 'info');
+                    setShowPayment(true);
+                  } else {
+                    setActiveTab('gis');
+                    showNotification('GIS Mapping opened', 'success');
+                  }
+                }}
+                className="px-4 py-2 rounded-lg text-sm font-semibold bg-primary text-primary-foreground hover:bg-primary/90 transition-all flex items-center gap-2"
+              >
+                <MapPin size={20} />
+                Open Map
+              </button>
+              <button
+                onClick={() => {
                   setTestMode(!testMode);
                   if (!testMode) {
                     showNotification('Test mode enabled - Pro features unlocked', 'info');
