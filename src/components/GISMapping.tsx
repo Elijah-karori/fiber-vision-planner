@@ -1,0 +1,333 @@
+import React, { useEffect, useRef, useState } from 'react';
+import maplibregl from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
+import { MapPin, Ruler, DollarSign, Zap } from 'lucide-react';
+import { Button } from './ui/button';
+import { Card } from './ui/card';
+
+interface GISMappingProps {
+  showNotification: (message: string, type: 'success' | 'error' | 'info') => void;
+}
+
+interface NetworkNode {
+  id: string;
+  type: string;
+  name: string;
+  lat: number;
+  lng: number;
+  loss: number;
+  price: number;
+}
+
+interface NetworkConnection {
+  from: string;
+  to: string;
+  distance: number;
+  powerLoss: number;
+  cost: number;
+}
+
+const GISMapping = ({ showNotification }: GISMappingProps) => {
+  const mapContainer = useRef<HTMLDivElement>(null);
+  const map = useRef<maplibregl.Map | null>(null);
+  const [nodes, setNodes] = useState<NetworkNode[]>([]);
+  const [connections, setConnections] = useState<NetworkConnection[]>([]);
+  const [isPlacingNode, setIsPlacingNode] = useState(false);
+  const [selectedNodeType, setSelectedNodeType] = useState('OLT');
+  const markers = useRef<maplibregl.Marker[]>([]);
+
+  const FIBER_LOSS_PER_KM = 0.25; // dB per km
+  const FIBER_COST_PER_KM = 1500; // USD per km
+  const EQUIPMENT_PRICES: Record<string, number> = {
+    OLT: 5000,
+    Splitter: 200,
+    ONU: 150,
+  };
+
+  useEffect(() => {
+    if (!mapContainer.current || map.current) return;
+
+    // Initialize map with OpenStreetMap tiles
+    map.current = new maplibregl.Map({
+      container: mapContainer.current,
+      style: {
+        version: 8,
+        sources: {
+          osm: {
+            type: 'raster',
+            tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+            tileSize: 256,
+            attribution: '© OpenStreetMap contributors',
+          },
+        },
+        layers: [
+          {
+            id: 'osm',
+            type: 'raster',
+            source: 'osm',
+          },
+        ],
+      },
+      center: [-0.1276, 51.5074], // London
+      zoom: 13,
+    });
+
+    map.current.addControl(new maplibregl.NavigationControl(), 'top-right');
+
+    // Add click handler for placing nodes
+    map.current.on('click', (e) => {
+      if (isPlacingNode) {
+        addNode(e.lngLat.lat, e.lngLat.lng);
+      }
+    });
+
+    return () => {
+      markers.current.forEach(marker => marker.remove());
+      map.current?.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (map.current) {
+      map.current.getCanvas().style.cursor = isPlacingNode ? 'crosshair' : '';
+    }
+  }, [isPlacingNode]);
+
+  const calculateDistance = (lat1: number, lng1: number, lat2: number, lng2: number): number => {
+    // Haversine formula for real-world distance
+    const R = 6371; // Earth's radius in km
+    const dLat = (lat2 - lat1) * Math.PI / 180;
+    const dLng = (lng2 - lng1) * Math.PI / 180;
+    const a =
+      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+      Math.sin(dLng / 2) * Math.sin(dLng / 2);
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    return R * c;
+  };
+
+  const addNode = (lat: number, lng: number) => {
+    const nodeId = `node-${Date.now()}`;
+    const equipmentPrice = EQUIPMENT_PRICES[selectedNodeType] || 0;
+    
+    const newNode: NetworkNode = {
+      id: nodeId,
+      type: selectedNodeType,
+      name: `${selectedNodeType}-${nodes.length + 1}`,
+      lat,
+      lng,
+      loss: 0,
+      price: equipmentPrice,
+    };
+
+    // Create marker
+    const el = document.createElement('div');
+    el.className = 'custom-marker';
+    el.style.cssText = `
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      background: ${selectedNodeType === 'OLT' ? '#3b82f6' : selectedNodeType === 'Splitter' ? '#10b981' : '#f59e0b'};
+      border: 3px solid white;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: white;
+      font-weight: bold;
+      font-size: 10px;
+    `;
+    el.textContent = selectedNodeType[0];
+
+    const marker = new maplibregl.Marker({ element: el })
+      .setLngLat([lng, lat])
+      .setPopup(
+        new maplibregl.Popup({ offset: 25 }).setHTML(
+          `<strong>${newNode.name}</strong><br/>
+          Type: ${newNode.type}<br/>
+          Price: $${equipmentPrice.toLocaleString()}`
+        )
+      )
+      .addTo(map.current!);
+
+    markers.current.push(marker);
+    setNodes(prev => [...prev, newNode]);
+    setIsPlacingNode(false);
+    
+    showNotification(`${selectedNodeType} placed on map`, 'success');
+  };
+
+  const connectNodes = () => {
+    if (nodes.length < 2) {
+      showNotification('Add at least 2 nodes to create connections', 'info');
+      return;
+    }
+
+    const newConnections: NetworkConnection[] = [];
+    
+    // Connect nodes sequentially as a simple example
+    for (let i = 0; i < nodes.length - 1; i++) {
+      const from = nodes[i];
+      const to = nodes[i + 1];
+      const distance = calculateDistance(from.lat, from.lng, to.lat, to.lng);
+      const powerLoss = distance * FIBER_LOSS_PER_KM;
+      const cost = distance * FIBER_COST_PER_KM;
+
+      newConnections.push({
+        from: from.id,
+        to: to.id,
+        distance,
+        powerLoss,
+        cost,
+      });
+
+      // Draw line on map
+      if (map.current && !map.current.getSource(`line-${from.id}-${to.id}`)) {
+        map.current.addSource(`line-${from.id}-${to.id}`, {
+          type: 'geojson',
+          data: {
+            type: 'Feature',
+            properties: {},
+            geometry: {
+              type: 'LineString',
+              coordinates: [
+                [from.lng, from.lat],
+                [to.lng, to.lat],
+              ],
+            },
+          },
+        });
+
+        map.current.addLayer({
+          id: `line-${from.id}-${to.id}`,
+          type: 'line',
+          source: `line-${from.id}-${to.id}`,
+          layout: {
+            'line-join': 'round',
+            'line-cap': 'round',
+          },
+          paint: {
+            'line-color': '#6366f1',
+            'line-width': 3,
+          },
+        });
+      }
+    }
+
+    setConnections(newConnections);
+    showNotification('Nodes connected successfully', 'success');
+  };
+
+  const totalDistance = connections.reduce((sum, conn) => sum + conn.distance, 0);
+  const totalPowerLoss = connections.reduce((sum, conn) => sum + conn.powerLoss, 0);
+  const totalCableCost = connections.reduce((sum, conn) => sum + conn.cost, 0);
+  const totalEquipmentCost = nodes.reduce((sum, node) => sum + node.price, 0);
+  const totalCost = totalCableCost + totalEquipmentCost;
+
+  return (
+    <div className="flex flex-col h-[calc(100vh-300px)] gap-4">
+      <div className="flex gap-4 flex-wrap">
+        <Card className="p-4 flex items-center gap-3">
+          <MapPin className="text-primary" size={24} />
+          <div>
+            <div className="text-sm text-muted-foreground">Nodes</div>
+            <div className="text-2xl font-bold">{nodes.length}</div>
+          </div>
+        </Card>
+        
+        <Card className="p-4 flex items-center gap-3">
+          <Ruler className="text-blue-500" size={24} />
+          <div>
+            <div className="text-sm text-muted-foreground">Total Distance</div>
+            <div className="text-2xl font-bold">{totalDistance.toFixed(2)} km</div>
+          </div>
+        </Card>
+        
+        <Card className="p-4 flex items-center gap-3">
+          <Zap className="text-yellow-500" size={24} />
+          <div>
+            <div className="text-sm text-muted-foreground">Power Loss</div>
+            <div className="text-2xl font-bold">{totalPowerLoss.toFixed(2)} dB</div>
+          </div>
+        </Card>
+        
+        <Card className="p-4 flex items-center gap-3">
+          <DollarSign className="text-green-500" size={24} />
+          <div>
+            <div className="text-sm text-muted-foreground">Total Cost</div>
+            <div className="text-2xl font-bold">${totalCost.toLocaleString()}</div>
+          </div>
+        </Card>
+      </div>
+
+      <div className="flex gap-2 flex-wrap">
+        <select
+          value={selectedNodeType}
+          onChange={(e) => setSelectedNodeType(e.target.value)}
+          className="px-4 py-2 rounded-lg border-2 border-border bg-background"
+        >
+          <option value="OLT">OLT ($5,000)</option>
+          <option value="Splitter">Splitter ($200)</option>
+          <option value="ONU">ONU ($150)</option>
+        </select>
+        
+        <Button
+          onClick={() => setIsPlacingNode(!isPlacingNode)}
+          variant={isPlacingNode ? "default" : "outline"}
+        >
+          <MapPin size={18} className="mr-2" />
+          {isPlacingNode ? 'Click map to place' : 'Add Node'}
+        </Button>
+        
+        <Button onClick={connectNodes} variant="outline">
+          <Zap size={18} className="mr-2" />
+          Connect Nodes
+        </Button>
+        
+        <Button
+          onClick={() => {
+            markers.current.forEach(marker => marker.remove());
+            markers.current = [];
+            setNodes([]);
+            setConnections([]);
+            // Remove all line layers
+            connections.forEach(conn => {
+              const layerId = `line-${conn.from}-${conn.to}`;
+              if (map.current?.getLayer(layerId)) {
+                map.current.removeLayer(layerId);
+                map.current.removeSource(layerId);
+              }
+            });
+            showNotification('Map cleared', 'info');
+          }}
+          variant="outline"
+        >
+          Clear Map
+        </Button>
+      </div>
+
+      <div ref={mapContainer} className="flex-1 rounded-lg shadow-lg" />
+
+      {connections.length > 0 && (
+        <Card className="p-4">
+          <h3 className="font-bold mb-2">Connection Details</h3>
+          <div className="space-y-2 max-h-40 overflow-y-auto">
+            {connections.map((conn, idx) => (
+              <div key={idx} className="text-sm border-b border-border pb-2">
+                <div className="font-semibold">Connection {idx + 1}</div>
+                <div className="text-muted-foreground">
+                  Distance: {conn.distance.toFixed(2)} km | 
+                  Loss: {conn.powerLoss.toFixed(2)} dB | 
+                  Cable Cost: ${conn.cost.toLocaleString()}
+                </div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+    </div>
+  );
+};
+
+export default GISMapping;
