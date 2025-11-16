@@ -4,6 +4,7 @@ import PowerBudgetCalculator from '@/components/PowerBudgetCalculator';
 import NetworkDesigner from '@/components/NetworkDesigner';
 import PaymentModal from '@/components/PaymentModal';
 import Toast from '@/components/Toast';
+import GISMapping from '@/components/GISMapping';
 
 const Index = () => {
   const [isPaidPlan, setIsPaidPlan] = useState(false);
@@ -129,11 +130,7 @@ const Index = () => {
               <NetworkDesigner showNotification={showNotification} isPaidPlan={isPaidPlan} />
             )}
             {activeTab === 'gis' && (isPaidPlan || testMode) && (
-              <div className="text-center py-20">
-                <MapPin size={64} className="mx-auto text-primary mb-4" />
-                <h3 className="text-2xl font-bold mb-2">GIS Mapping</h3>
-                <p className="text-muted-foreground">Interactive GPS-based network mapping coming soon</p>
-              </div>
+              <GISMapping showNotification={showNotification} />
             )}
           </div>
         </div>
