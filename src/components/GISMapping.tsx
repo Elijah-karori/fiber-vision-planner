@@ -37,6 +37,8 @@ const GISMapping = ({ showNotification }: GISMappingProps) => {
   const [selectedNodeType, setSelectedNodeType] = useState('OLT');
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearching, setIsSearching] = useState(false);
+  const [connectionMode, setConnectionMode] = useState<'sequential' | 'star' | 'manual'>('sequential');
+  const [selectedNodesForConnection, setSelectedNodesForConnection] = useState<string[]>([]);
   const markers = useRef<maplibregl.Marker[]>([]);
   const searchMarker = useRef<maplibregl.Marker | null>(null);
 
@@ -170,6 +172,27 @@ const GISMapping = ({ showNotification }: GISMappingProps) => {
     return R * c;
   };
 
+  const selectNodeForConnection = (nodeId: string) => {
+    if (connectionMode !== 'manual') return;
+    
+    setSelectedNodesForConnection(prev => {
+      if (prev.includes(nodeId)) {
+        // Deselect
+        return prev.filter(id => id !== nodeId);
+      } else if (prev.length < 2) {
+        // Select (max 2 nodes)
+        const newSelection = [...prev, nodeId];
+        if (newSelection.length === 2) {
+          // Auto-connect when 2 nodes are selected
+          connectTwoNodes(newSelection[0], newSelection[1]);
+          return [];
+        }
+        return newSelection;
+      }
+      return prev;
+    });
+  };
+
   const addNode = (lat: number, lng: number) => {
     const nodeId = `node-${Date.now()}`;
     const equipmentPrice = EQUIPMENT_PRICES[selectedNodeType] || 0;
@@ -203,6 +226,12 @@ const GISMapping = ({ showNotification }: GISMappingProps) => {
       font-size: 10px;
     `;
     el.textContent = selectedNodeType[0];
+    
+    // Add click handler for manual connection mode
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      selectNodeForConnection(nodeId);
+    });
 
     const marker = new maplibregl.Marker({ element: el })
       .setLngLat([lng, lat])
@@ -222,65 +251,108 @@ const GISMapping = ({ showNotification }: GISMappingProps) => {
     showNotification(`${selectedNodeType} placed on map`, 'success');
   };
 
+  const drawConnection = (fromId: string, toId: string) => {
+    const from = nodes.find(n => n.id === fromId);
+    const to = nodes.find(n => n.id === toId);
+    
+    if (!from || !to || !map.current) return;
+
+    const lineId = `line-${fromId}-${toId}`;
+    
+    // Check if connection already exists
+    if (map.current.getSource(lineId)) return;
+
+    const distance = calculateDistance(from.lat, from.lng, to.lat, to.lng);
+    const powerLoss = distance * FIBER_LOSS_PER_KM;
+    const cost = distance * FIBER_COST_PER_KM;
+
+    // Add to connections state
+    setConnections(prev => [...prev, {
+      from: fromId,
+      to: toId,
+      distance,
+      powerLoss,
+      cost,
+    }]);
+
+    // Draw line on map
+    map.current.addSource(lineId, {
+      type: 'geojson',
+      data: {
+        type: 'Feature',
+        properties: {},
+        geometry: {
+          type: 'LineString',
+          coordinates: [
+            [from.lng, from.lat],
+            [to.lng, to.lat],
+          ],
+        },
+      },
+    });
+
+    map.current.addLayer({
+      id: lineId,
+      type: 'line',
+      source: lineId,
+      layout: {
+        'line-join': 'round',
+        'line-cap': 'round',
+      },
+      paint: {
+        'line-color': '#6366f1',
+        'line-width': 3,
+      },
+    });
+  };
+
+  const connectTwoNodes = (fromId: string, toId: string) => {
+    drawConnection(fromId, toId);
+    showNotification('Nodes connected', 'success');
+  };
+
   const connectNodes = () => {
     if (nodes.length < 2) {
       showNotification('Add at least 2 nodes to create connections', 'info');
       return;
     }
 
-    const newConnections: NetworkConnection[] = [];
-    
-    // Connect nodes sequentially as a simple example
-    for (let i = 0; i < nodes.length - 1; i++) {
-      const from = nodes[i];
-      const to = nodes[i + 1];
-      const distance = calculateDistance(from.lat, from.lng, to.lat, to.lng);
-      const powerLoss = distance * FIBER_LOSS_PER_KM;
-      const cost = distance * FIBER_COST_PER_KM;
-
-      newConnections.push({
-        from: from.id,
-        to: to.id,
-        distance,
-        powerLoss,
-        cost,
-      });
-
-      // Draw line on map
-      if (map.current && !map.current.getSource(`line-${from.id}-${to.id}`)) {
-        map.current.addSource(`line-${from.id}-${to.id}`, {
-          type: 'geojson',
-          data: {
-            type: 'Feature',
-            properties: {},
-            geometry: {
-              type: 'LineString',
-              coordinates: [
-                [from.lng, from.lat],
-                [to.lng, to.lat],
-              ],
-            },
-          },
-        });
-
-        map.current.addLayer({
-          id: `line-${from.id}-${to.id}`,
-          type: 'line',
-          source: `line-${from.id}-${to.id}`,
-          layout: {
-            'line-join': 'round',
-            'line-cap': 'round',
-          },
-          paint: {
-            'line-color': '#6366f1',
-            'line-width': 3,
-          },
-        });
+    // Clear existing connections
+    connections.forEach(conn => {
+      const layerId = `line-${conn.from}-${conn.to}`;
+      if (map.current?.getLayer(layerId)) {
+        map.current.removeLayer(layerId);
+        map.current.removeSource(layerId);
       }
-    }
+    });
+    setConnections([]);
 
-    setConnections(newConnections);
-    showNotification('Nodes connected successfully', 'success');
+    if (connectionMode === 'sequential') {
+      // Connect nodes sequentially
+      for (let i = 0; i < nodes.length - 1; i++) {
+        drawConnection(nodes[i].id, nodes[i + 1].id);
+      }
+      showNotification('Nodes connected sequentially', 'success');
+    } else if (connectionMode === 'star') {
+      // Find OLT nodes
+      const oltNodes = nodes.filter(n => n.type === 'OLT');
+      
+      if (oltNodes.length === 0) {
+        showNotification('Add at least one OLT node for star topology', 'error');
+        return;
+      }
+
+      // Connect all non-OLT nodes to the first OLT
+      const centerOLT = oltNodes[0];
+      nodes.forEach(node => {
+        if (node.id !== centerOLT.id) {
+          drawConnection(centerOLT.id, node.id);
+        }
+      });
+      showNotification(`Star topology created from ${centerOLT.name}`, 'success');
+    } else if (connectionMode === 'manual') {
+      showNotification('Click on two nodes to connect them', 'info');
+    }
   };
 
   const totalDistance = connections.reduce((sum, conn) => sum + conn.distance, 0);
@@ -344,9 +416,19 @@ const GISMapping = ({ showNotification }: GISMappingProps) => {
           {isPlacingNode ? 'Click map to place' : 'Add Node'}
         </Button>
         
+        <select
+          value={connectionMode}
+          onChange={(e) => setConnectionMode(e.target.value as any)}
+          className="px-4 py-2 rounded-lg border-2 border-border bg-background"
+        >
+          <option value="sequential">Sequential Mode</option>
+          <option value="star">Star Topology (from OLT)</option>
+          <option value="manual">Manual Selection</option>
+        </select>
+        
         <Button onClick={connectNodes} variant="outline">
           <Zap size={18} className="mr-2" />
-          Connect Nodes
+          {connectionMode === 'manual' ? 'Manual Mode' : 'Connect Nodes'}
         </Button>
         
         <Button
@@ -380,6 +462,19 @@ const GISMapping = ({ showNotification }: GISMappingProps) => {
                 <MapPin className="text-primary" size={24} />
                 <span className="font-semibold text-lg">Click on map to place {selectedNodeType}</span>
               </div>
+            </Card>
+          </div>
+        )}
+        
+        {/* Manual Connection Mode Indicator */}
+        {connectionMode === 'manual' && selectedNodesForConnection.length > 0 && (
+          <div className="absolute top-20 left-1/2 -translate-x-1/2 z-10 pointer-events-none">
+            <Card className="p-3 backdrop-blur-sm bg-background/95 shadow-lg border-2 border-blue-500">
+              <span className="font-semibold">
+                {selectedNodesForConnection.length === 1 
+                  ? 'Select second node to connect' 
+                  : 'Connecting nodes...'}
+              </span>
             </Card>
           </div>
         )}
