@@ -230,6 +230,8 @@ const NetworkDesigner: React.FC<NetworkDesignerProps> = ({ showNotification, isP
             ) : (
               nodes.map((node) => {
                 const equipment = node.data.equipment as Equipment;
+                const powerLoss = (equipment.insertionLoss as number) || 0;
+                const currentPower = (node.data.calculatedPower as number) || 0;
                 return (
                   <div
                     key={node.id}
@@ -257,9 +259,21 @@ const NetworkDesigner: React.FC<NetworkDesignerProps> = ({ showNotification, isP
                     <p className="text-xs text-muted-foreground truncate">
                       {equipment.name}
                     </p>
-                    <p className="text-xs font-bold text-primary mt-1">
-                      ${equipment.price.toLocaleString()}
-                    </p>
+                    <div className="flex justify-between items-center mt-1">
+                      <p className="text-xs font-bold text-primary">
+                        ${equipment.price.toLocaleString()}
+                      </p>
+                    </div>
+                    {powerLoss > 0 && (
+                      <p className="text-xs text-yellow-600 font-medium mt-1">
+                        Loss: {powerLoss} dB
+                      </p>
+                    )}
+                    {currentPower > 0 && (
+                      <p className="text-xs text-blue-600 font-medium">
+                        Power: {currentPower.toFixed(2)} dBm
+                      </p>
+                    )}
                   </div>
                 );
               })
