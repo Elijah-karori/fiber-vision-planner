@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { MapPin, Ruler, DollarSign, Zap } from 'lucide-react';
+import { MapPin, Ruler, DollarSign, Zap, Search } from 'lucide-react';
 import { Button } from './ui/button';
 import { Card } from './ui/card';
+import { Input } from './ui/input';
 
 interface GISMappingProps {
   showNotification: (message: string, type: 'success' | 'error' | 'info') => void;
@@ -34,7 +35,10 @@ const GISMapping = ({ showNotification }: GISMappingProps) => {
   const [connections, setConnections] = useState<NetworkConnection[]>([]);
   const [isPlacingNode, setIsPlacingNode] = useState(false);
   const [selectedNodeType, setSelectedNodeType] = useState('OLT');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [isSearching, setIsSearching] = useState(false);
   const markers = useRef<maplibregl.Marker[]>([]);
+  const searchMarker = useRef<maplibregl.Marker | null>(null);
 
   const FIBER_LOSS_PER_KM = 0.25; // dB per km
   const FIBER_COST_PER_KM = 1500; // USD per km
@@ -83,6 +87,7 @@ const GISMapping = ({ showNotification }: GISMappingProps) => {
 
     return () => {
       markers.current.forEach(marker => marker.remove());
+      searchMarker.current?.remove();
       map.current?.remove();
     };
   }, []);
@@ -92,6 +97,65 @@ const GISMapping = ({ showNotification }: GISMappingProps) => {
       map.current.getCanvas().style.cursor = isPlacingNode ? 'crosshair' : '';
     }
   }, [isPlacingNode]);
+
+  const searchLocation = async () => {
+    if (!searchQuery.trim() || !map.current) return;
+    
+    setIsSearching(true);
+    try {
+      const response = await fetch(
+        `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(searchQuery)}&limit=1`
+      );
+      const data = await response.json();
+      
+      if (data && data.length > 0) {
+        const { lat, lon, display_name } = data[0];
+        
+        // Remove previous search marker if exists
+        if (searchMarker.current) {
+          searchMarker.current.remove();
+        }
+        
+        // Create search result marker
+        const el = document.createElement('div');
+        el.style.cssText = `
+          width: 40px;
+          height: 40px;
+          background: hsl(var(--destructive));
+          border: 3px solid white;
+          border-radius: 50% 50% 50% 0;
+          transform: rotate(-45deg);
+          box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+        `;
+        
+        searchMarker.current = new maplibregl.Marker({ element: el })
+          .setLngLat([parseFloat(lon), parseFloat(lat)])
+          .setPopup(new maplibregl.Popup().setHTML(`
+            <div style="padding: 8px;">
+              <strong>Search Result</strong><br/>
+              ${display_name}
+            </div>
+          `))
+          .addTo(map.current);
+        
+        // Fly to location
+        map.current.flyTo({
+          center: [parseFloat(lon), parseFloat(lat)],
+          zoom: 15,
+          duration: 2000
+        });
+        
+        showNotification(`Found: ${display_name}`, 'success');
+      } else {
+        showNotification('Location not found', 'error');
+      }
+    } catch (error) {
+      showNotification('Search failed', 'error');
+      console.error('Search error:', error);
+    } finally {
+      setIsSearching(false);
+    }
+  };
 
   const calculateDistance = (lat1: number, lng1: number, lat2: number, lng2: number): number => {
     // Haversine formula for real-world distance
@@ -307,7 +371,32 @@ const GISMapping = ({ showNotification }: GISMappingProps) => {
         </Button>
       </div>
 
-      <div ref={mapContainer} className="flex-1 rounded-lg shadow-lg" />
+      <div className="relative flex-1">
+        {/* Search Overlay */}
+        <div className="absolute top-4 left-4 z-10 w-80">
+          <Card className="p-3 backdrop-blur-sm bg-background/95 shadow-lg">
+            <div className="flex gap-2">
+              <Input
+                type="text"
+                placeholder="Search for address or location..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyPress={(e) => e.key === 'Enter' && searchLocation()}
+                className="flex-1"
+              />
+              <Button
+                onClick={searchLocation}
+                disabled={isSearching}
+                size="icon"
+              >
+                <Search className="h-4 w-4" />
+              </Button>
+            </div>
+          </Card>
+        </div>
+        
+        <div ref={mapContainer} className="w-full h-full rounded-lg shadow-lg" />
+      </div>
 
       {connections.length > 0 && (
         <Card className="p-4">
