@@ -290,7 +290,7 @@ const GISMapping = ({ showNotification }: GISMappingProps) => {
   const totalCost = totalCableCost + totalEquipmentCost;
 
   return (
-    <div className="flex flex-col h-[calc(100vh-300px)] gap-4">
+    <div className="flex flex-col h-[calc(100vh-180px)] gap-4">
       <div className="flex gap-4 flex-wrap">
         <Card className="p-4 flex items-center gap-3">
           <MapPin className="text-primary" size={24} />
@@ -371,7 +371,19 @@ const GISMapping = ({ showNotification }: GISMappingProps) => {
         </Button>
       </div>
 
-      <div className="relative flex-1">
+      <div className="relative flex-1 min-h-[500px]">
+        {/* Node Placement Indicator */}
+        {isPlacingNode && (
+          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-10 pointer-events-none">
+            <Card className="p-4 backdrop-blur-sm bg-background/95 shadow-xl border-2 border-primary animate-pulse">
+              <div className="flex items-center gap-2">
+                <MapPin className="text-primary" size={24} />
+                <span className="font-semibold text-lg">Click on map to place {selectedNodeType}</span>
+              </div>
+            </Card>
+          </div>
+        )}
+        
         {/* Search Overlay */}
         <div className="absolute top-4 left-4 z-10 w-80">
           <Card className="p-3 backdrop-blur-sm bg-background/95 shadow-lg">
