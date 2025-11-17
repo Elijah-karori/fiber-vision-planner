@@ -80,19 +80,29 @@ const GISMapping = ({ showNotification }: GISMappingProps) => {
 
     map.current.addControl(new maplibregl.NavigationControl(), 'top-right');
 
-    // Add click handler for placing nodes
-    map.current.on('click', (e) => {
-      if (isPlacingNode) {
-        addNode(e.lngLat.lat, e.lngLat.lng);
-      }
-    });
-
     return () => {
       markers.current.forEach(marker => marker.remove());
       searchMarker.current?.remove();
       map.current?.remove();
     };
   }, []);
+
+  // Separate useEffect for click handler that depends on isPlacingNode
+  useEffect(() => {
+    if (!map.current) return;
+
+    const handleMapClick = (e: maplibregl.MapMouseEvent) => {
+      if (isPlacingNode) {
+        addNode(e.lngLat.lat, e.lngLat.lng);
+      }
+    };
+
+    map.current.on('click', handleMapClick);
+
+    return () => {
+      map.current?.off('click', handleMapClick);
+    };
+  }, [isPlacingNode]);
 
   useEffect(() => {
     if (map.current) {
