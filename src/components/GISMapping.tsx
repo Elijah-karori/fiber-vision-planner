@@ -20,12 +20,23 @@ interface NetworkNode {
   price: number;
 }
 
+interface CableType {
+  id: string;
+  name: string;
+  cores: number;
+  lossPerKm: number;
+  costPerKm: number;
+  color: string;
+  compatibleWith: string[];
+}
+
 interface NetworkConnection {
   from: string;
   to: string;
   distance: number;
   powerLoss: number;
   cost: number;
+  cableType: CableType;
 }
 
 const GISMapping = ({ showNotification }: GISMappingProps) => {
@@ -41,11 +52,60 @@ const GISMapping = ({ showNotification }: GISMappingProps) => {
   const [selectedNodesForConnection, setSelectedNodesForConnection] = useState<string[]>([]);
   const [selectedConnection, setSelectedConnection] = useState<NetworkConnection | null>(null);
   const [connectionPopupPosition, setConnectionPopupPosition] = useState<{ x: number; y: number } | null>(null);
+  const [selectedCableType, setSelectedCableType] = useState<string>('adss-24');
+  const [editingNode, setEditingNode] = useState<NetworkNode | null>(null);
+  const [nodePopupPosition, setNodePopupPosition] = useState<{ x: number; y: number } | null>(null);
   const markers = useRef<maplibregl.Marker[]>([]);
   const searchMarker = useRef<maplibregl.Marker | null>(null);
 
-  const FIBER_LOSS_PER_KM = 0.25; // dB per km
-  const FIBER_COST_PER_KM = 1500; // USD per km
+  const CABLE_TYPES: Record<string, CableType> = {
+    'adss-12': {
+      id: 'adss-12',
+      name: 'ADSS 12-Core',
+      cores: 12,
+      lossPerKm: 0.22,
+      costPerKm: 1200,
+      color: '#3b82f6',
+      compatibleWith: ['OLT', 'Splitter', 'ONU'],
+    },
+    'adss-24': {
+      id: 'adss-24',
+      name: 'ADSS 24-Core',
+      cores: 24,
+      lossPerKm: 0.25,
+      costPerKm: 1500,
+      color: '#10b981',
+      compatibleWith: ['OLT', 'Splitter'],
+    },
+    'adss-48': {
+      id: 'adss-48',
+      name: 'ADSS 48-Core',
+      cores: 48,
+      lossPerKm: 0.28,
+      costPerKm: 2000,
+      color: '#f59e0b',
+      compatibleWith: ['OLT', 'Splitter'],
+    },
+    'outdoor-fiber': {
+      id: 'outdoor-fiber',
+      name: 'Outdoor Fiber Cable',
+      cores: 6,
+      lossPerKm: 0.3,
+      costPerKm: 800,
+      color: '#8b5cf6',
+      compatibleWith: ['Splitter', 'ONU'],
+    },
+    'indoor-fiber': {
+      id: 'indoor-fiber',
+      name: 'Indoor Fiber Cable',
+      cores: 4,
+      lossPerKm: 0.35,
+      costPerKm: 500,
+      color: '#ec4899',
+      compatibleWith: ['ONU'],
+    },
+  };
+
   const EQUIPMENT_PRICES: Record<string, number> = {
     OLT: 5000,
     Splitter: 200,
@@ -123,10 +183,20 @@ const GISMapping = ({ showNotification }: GISMappingProps) => {
     `;
     el.textContent = selectedNodeType[0];
     
-    // Add click handler for manual connection mode
+    // Add click handler for node interaction
     el.addEventListener('click', (e) => {
       e.stopPropagation();
-      selectNodeForConnection(nodeId);
+      if (connectionMode === 'manual') {
+        selectNodeForConnection(nodeId);
+      } else {
+        // Show edit options
+        const rect = (e.target as HTMLElement).getBoundingClientRect();
+        setNodePopupPosition({
+          x: e.clientX - rect.left,
+          y: e.clientY - rect.top,
+        });
+        setEditingNode(newNode);
+      }
     });
 
     const marker = new maplibregl.Marker({ element: el })
@@ -253,9 +323,17 @@ const GISMapping = ({ showNotification }: GISMappingProps) => {
     // Check if connection already exists
     if (map.current.getSource(lineId)) return;
 
+    const cableType = CABLE_TYPES[selectedCableType];
+    
+    // Validate cable compatibility
+    if (!cableType.compatibleWith.includes(from.type) || !cableType.compatibleWith.includes(to.type)) {
+      showNotification(`${cableType.name} is not compatible with ${from.type} or ${to.type}`, 'error');
+      return;
+    }
+
     const distance = calculateDistance(from.lat, from.lng, to.lat, to.lng);
-    const powerLoss = distance * FIBER_LOSS_PER_KM;
-    const cost = distance * FIBER_COST_PER_KM;
+    const powerLoss = distance * cableType.lossPerKm;
+    const cost = distance * cableType.costPerKm;
 
     const connection: NetworkConnection = {
       from: fromId,
@@ -263,6 +341,7 @@ const GISMapping = ({ showNotification }: GISMappingProps) => {
       distance,
       powerLoss,
       cost,
+      cableType,
     };
 
     // Add to connections state
@@ -296,7 +375,7 @@ const GISMapping = ({ showNotification }: GISMappingProps) => {
         'line-cap': 'round',
       },
       paint: {
-        'line-color': '#6366f1',
+        'line-color': cableType.color,
         'line-width': 3,
       },
     });
@@ -352,6 +431,74 @@ const GISMapping = ({ showNotification }: GISMappingProps) => {
       return prev;
     });
   }, [connectionMode, connectTwoNodes]);
+
+  const deleteNode = useCallback((nodeId: string) => {
+    // Remove all connections associated with this node
+    const nodeConnections = connections.filter(c => c.from === nodeId || c.to === nodeId);
+    nodeConnections.forEach(conn => {
+      const layerId = `line-${conn.from}-${conn.to}`;
+      if (map.current?.getLayer(layerId)) {
+        map.current.removeLayer(layerId);
+        map.current.removeSource(layerId);
+      }
+    });
+    
+    // Remove marker
+    const markerIndex = markers.current.findIndex(m => {
+      const lngLat = m.getLngLat();
+      const node = nodes.find(n => n.id === nodeId);
+      return node && lngLat.lat === node.lat && lngLat.lng === node.lng;
+    });
+    
+    if (markerIndex !== -1) {
+      markers.current[markerIndex].remove();
+      markers.current.splice(markerIndex, 1);
+    }
+    
+    // Update state
+    setNodes(prev => prev.filter(n => n.id !== nodeId));
+    setConnections(prev => prev.filter(c => c.from !== nodeId && c.to !== nodeId));
+    setEditingNode(null);
+    setNodePopupPosition(null);
+    showNotification('Node deleted', 'info');
+  }, [nodes, connections]);
+
+  const updateNodeType = useCallback((nodeId: string, newType: string) => {
+    setNodes(prev => prev.map(n => 
+      n.id === nodeId 
+        ? { ...n, type: newType, name: `${newType}-${nodes.findIndex(node => node.id === nodeId) + 1}`, price: EQUIPMENT_PRICES[newType] || 0 }
+        : n
+    ));
+    
+    // Update marker
+    const markerIndex = markers.current.findIndex(m => {
+      const lngLat = m.getLngLat();
+      const node = nodes.find(n => n.id === nodeId);
+      return node && lngLat.lat === node.lat && lngLat.lng === node.lng;
+    });
+    
+    if (markerIndex !== -1) {
+      const marker = markers.current[markerIndex];
+      const el = marker.getElement();
+      el.style.background = newType === 'OLT' ? '#3b82f6' : newType === 'Splitter' ? '#10b981' : '#f59e0b';
+      el.textContent = newType[0];
+      
+      const node = nodes.find(n => n.id === nodeId);
+      if (node) {
+        marker.setPopup(
+          new maplibregl.Popup({ offset: 25 }).setHTML(
+            `<strong>${newType}-${nodes.findIndex(n => n.id === nodeId) + 1}</strong><br/>
+            Type: ${newType}<br/>
+            Price: $${(EQUIPMENT_PRICES[newType] || 0).toLocaleString()}`
+          )
+        );
+      }
+    }
+    
+    setEditingNode(null);
+    setNodePopupPosition(null);
+    showNotification(`Node updated to ${newType}`, 'success');
+  }, [nodes]);
 
   const deleteConnection = useCallback((conn: NetworkConnection) => {
     const layerId = `line-${conn.from}-${conn.to}`;
@@ -471,6 +618,18 @@ const GISMapping = ({ showNotification }: GISMappingProps) => {
         </Button>
         
         <select
+          value={selectedCableType}
+          onChange={(e) => setSelectedCableType(e.target.value)}
+          className="px-4 py-2 rounded-lg border-2 border-border bg-background"
+        >
+          {Object.values(CABLE_TYPES).map(cable => (
+            <option key={cable.id} value={cable.id}>
+              {cable.name} ({cable.cores} cores, ${cable.costPerKm}/km)
+            </option>
+          ))}
+        </select>
+        
+        <select
           value={connectionMode}
           onChange={(e) => setConnectionMode(e.target.value as any)}
           className="px-4 py-2 rounded-lg border-2 border-border bg-background"
@@ -533,6 +692,76 @@ const GISMapping = ({ showNotification }: GISMappingProps) => {
           </div>
         )}
         
+        {/* Node Edit Popup */}
+        {editingNode && nodePopupPosition && (
+          <div 
+            className="absolute z-20 pointer-events-auto"
+            style={{
+              left: `${nodePopupPosition.x}px`,
+              top: `${nodePopupPosition.y}px`,
+              transform: 'translate(-50%, -100%)',
+              marginTop: '-10px'
+            }}
+          >
+            <Card className="p-4 backdrop-blur-sm bg-background/95 shadow-xl border-2 border-primary min-w-[280px]">
+              <div className="flex justify-between items-start mb-3">
+                <h3 className="font-bold text-lg">Edit Node</h3>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-6 w-6 -mt-1 -mr-1"
+                  onClick={() => {
+                    setEditingNode(null);
+                    setNodePopupPosition(null);
+                  }}
+                >
+                  <X className="h-4 w-4" />
+                </Button>
+              </div>
+              
+              <div className="space-y-3">
+                <div className="space-y-2 text-sm">
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Name:</span>
+                    <span className="font-semibold">{editingNode.name}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Current Type:</span>
+                    <span className="font-semibold">{editingNode.type}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Price:</span>
+                    <span className="font-semibold text-green-600">${editingNode.price.toLocaleString()}</span>
+                  </div>
+                </div>
+                
+                <div className="space-y-2">
+                  <label className="text-sm font-medium">Change Type:</label>
+                  <select
+                    className="w-full px-3 py-2 rounded-lg border-2 border-border bg-background"
+                    onChange={(e) => updateNodeType(editingNode.id, e.target.value)}
+                    defaultValue={editingNode.type}
+                  >
+                    <option value="OLT">OLT ($5,000)</option>
+                    <option value="Splitter">Splitter ($200)</option>
+                    <option value="ONU">ONU ($150)</option>
+                  </select>
+                </div>
+                
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  className="w-full"
+                  onClick={() => deleteNode(editingNode.id)}
+                >
+                  <X className="h-4 w-4 mr-2" />
+                  Delete Node
+                </Button>
+              </div>
+            </Card>
+          </div>
+        )}
+        
         {/* Connection Details Popup */}
         {selectedConnection && connectionPopupPosition && (
           <div 
@@ -561,17 +790,35 @@ const GISMapping = ({ showNotification }: GISMappingProps) => {
               </div>
               
               <div className="space-y-2 text-sm">
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Distance:</span>
-                  <span className="font-semibold">{selectedConnection.distance.toFixed(2)} km</span>
+                <div className="flex justify-between items-center">
+                  <span className="text-muted-foreground">Cable Type:</span>
+                  <div className="flex items-center gap-2">
+                    <div 
+                      className="w-4 h-4 rounded-full" 
+                      style={{ backgroundColor: selectedConnection.cableType.color }}
+                    />
+                    <span className="font-semibold">{selectedConnection.cableType.name}</span>
+                  </div>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-muted-foreground">Power Loss:</span>
-                  <span className="font-semibold text-yellow-600">{selectedConnection.powerLoss.toFixed(2)} dB</span>
+                  <span className="text-muted-foreground">Cores:</span>
+                  <span className="font-semibold">{selectedConnection.cableType.cores}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Distance:</span>
+                  <span className="font-semibold">{selectedConnection.distance.toFixed(3)} km ({(selectedConnection.distance * 1000).toFixed(0)}m)</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Loss/km:</span>
+                  <span className="font-semibold">{selectedConnection.cableType.lossPerKm} dB/km</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Total Power Loss:</span>
+                  <span className="font-semibold text-yellow-600">{selectedConnection.powerLoss.toFixed(3)} dB</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Cable Cost:</span>
-                  <span className="font-semibold text-green-600">${selectedConnection.cost.toLocaleString()}</span>
+                  <span className="font-semibold text-green-600">${selectedConnection.cost.toFixed(2)}</span>
                 </div>
               </div>
               
@@ -620,11 +867,17 @@ const GISMapping = ({ showNotification }: GISMappingProps) => {
           <div className="space-y-2 max-h-40 overflow-y-auto">
             {connections.map((conn, idx) => (
               <div key={idx} className="text-sm border-b border-border pb-2">
-                <div className="font-semibold">Connection {idx + 1}</div>
+                <div className="flex items-center gap-2 mb-1">
+                  <div 
+                    className="w-3 h-3 rounded-full" 
+                    style={{ backgroundColor: conn.cableType.color }}
+                  />
+                  <span className="font-semibold">Connection {idx + 1} - {conn.cableType.name}</span>
+                </div>
                 <div className="text-muted-foreground">
-                  Distance: {conn.distance.toFixed(2)} km | 
-                  Loss: {conn.powerLoss.toFixed(2)} dB | 
-                  Cable Cost: ${conn.cost.toLocaleString()}
+                  Distance: {conn.distance.toFixed(3)} km ({(conn.distance * 1000).toFixed(0)}m) | 
+                  Loss: {conn.powerLoss.toFixed(3)} dB | 
+                  Cable Cost: ${conn.cost.toFixed(2)}
                 </div>
               </div>
             ))}
