@@ -1,7 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useCallback } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { MapPin, Ruler, DollarSign, Zap, Search } from 'lucide-react';
+import { MapPin, Ruler, DollarSign, Zap, Search, X } from 'lucide-react';
 import { Button } from './ui/button';
 import { Card } from './ui/card';
 import { Input } from './ui/input';
@@ -39,6 +39,8 @@ const GISMapping = ({ showNotification }: GISMappingProps) => {
   const [isSearching, setIsSearching] = useState(false);
   const [connectionMode, setConnectionMode] = useState<'sequential' | 'star' | 'manual'>('sequential');
   const [selectedNodesForConnection, setSelectedNodesForConnection] = useState<string[]>([]);
+  const [selectedConnection, setSelectedConnection] = useState<NetworkConnection | null>(null);
+  const [connectionPopupPosition, setConnectionPopupPosition] = useState<{ x: number; y: number } | null>(null);
   const markers = useRef<maplibregl.Marker[]>([]);
   const searchMarker = useRef<maplibregl.Marker | null>(null);
 
@@ -87,6 +89,64 @@ const GISMapping = ({ showNotification }: GISMappingProps) => {
     };
   }, []);
 
+  const addNode = useCallback((lat: number, lng: number) => {
+    const nodeId = `node-${Date.now()}`;
+    const equipmentPrice = EQUIPMENT_PRICES[selectedNodeType] || 0;
+    
+    const newNode: NetworkNode = {
+      id: nodeId,
+      type: selectedNodeType,
+      name: `${selectedNodeType}-${nodes.length + 1}`,
+      lat,
+      lng,
+      loss: 0,
+      price: equipmentPrice,
+    };
+
+    // Create marker
+    const el = document.createElement('div');
+    el.className = 'custom-marker';
+    el.style.cssText = `
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      background: ${selectedNodeType === 'OLT' ? '#3b82f6' : selectedNodeType === 'Splitter' ? '#10b981' : '#f59e0b'};
+      border: 3px solid white;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: white;
+      font-weight: bold;
+      font-size: 10px;
+    `;
+    el.textContent = selectedNodeType[0];
+    
+    // Add click handler for manual connection mode
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      selectNodeForConnection(nodeId);
+    });
+
+    const marker = new maplibregl.Marker({ element: el })
+      .setLngLat([lng, lat])
+      .setPopup(
+        new maplibregl.Popup({ offset: 25 }).setHTML(
+          `<strong>${newNode.name}</strong><br/>
+          Type: ${newNode.type}<br/>
+          Price: $${equipmentPrice.toLocaleString()}`
+        )
+      )
+      .addTo(map.current!);
+
+    markers.current.push(marker);
+    setNodes(prev => [...prev, newNode]);
+    setIsPlacingNode(false);
+    
+    showNotification(`${selectedNodeType} placed on map`, 'success');
+  }, [selectedNodeType, nodes.length]);
+
   // Separate useEffect for click handler that depends on isPlacingNode
   useEffect(() => {
     if (!map.current) return;
@@ -102,7 +162,7 @@ const GISMapping = ({ showNotification }: GISMappingProps) => {
     return () => {
       map.current?.off('click', handleMapClick);
     };
-  }, [isPlacingNode]);
+  }, [isPlacingNode, addNode]);
 
   useEffect(() => {
     if (map.current) {
@@ -182,86 +242,7 @@ const GISMapping = ({ showNotification }: GISMappingProps) => {
     return R * c;
   };
 
-  const selectNodeForConnection = (nodeId: string) => {
-    if (connectionMode !== 'manual') return;
-    
-    setSelectedNodesForConnection(prev => {
-      if (prev.includes(nodeId)) {
-        // Deselect
-        return prev.filter(id => id !== nodeId);
-      } else if (prev.length < 2) {
-        // Select (max 2 nodes)
-        const newSelection = [...prev, nodeId];
-        if (newSelection.length === 2) {
-          // Auto-connect when 2 nodes are selected
-          connectTwoNodes(newSelection[0], newSelection[1]);
-          return [];
-        }
-        return newSelection;
-      }
-      return prev;
-    });
-  };
-
-  const addNode = (lat: number, lng: number) => {
-    const nodeId = `node-${Date.now()}`;
-    const equipmentPrice = EQUIPMENT_PRICES[selectedNodeType] || 0;
-    
-    const newNode: NetworkNode = {
-      id: nodeId,
-      type: selectedNodeType,
-      name: `${selectedNodeType}-${nodes.length + 1}`,
-      lat,
-      lng,
-      loss: 0,
-      price: equipmentPrice,
-    };
-
-    // Create marker
-    const el = document.createElement('div');
-    el.className = 'custom-marker';
-    el.style.cssText = `
-      width: 32px;
-      height: 32px;
-      border-radius: 50%;
-      background: ${selectedNodeType === 'OLT' ? '#3b82f6' : selectedNodeType === 'Splitter' ? '#10b981' : '#f59e0b'};
-      border: 3px solid white;
-      box-shadow: 0 2px 8px rgba(0,0,0,0.3);
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      color: white;
-      font-weight: bold;
-      font-size: 10px;
-    `;
-    el.textContent = selectedNodeType[0];
-    
-    // Add click handler for manual connection mode
-    el.addEventListener('click', (e) => {
-      e.stopPropagation();
-      selectNodeForConnection(nodeId);
-    });
-
-    const marker = new maplibregl.Marker({ element: el })
-      .setLngLat([lng, lat])
-      .setPopup(
-        new maplibregl.Popup({ offset: 25 }).setHTML(
-          `<strong>${newNode.name}</strong><br/>
-          Type: ${newNode.type}<br/>
-          Price: $${equipmentPrice.toLocaleString()}`
-        )
-      )
-      .addTo(map.current!);
-
-    markers.current.push(marker);
-    setNodes(prev => [...prev, newNode]);
-    setIsPlacingNode(false);
-    
-    showNotification(`${selectedNodeType} placed on map`, 'success');
-  };
-
-  const drawConnection = (fromId: string, toId: string) => {
+  const drawConnection = useCallback((fromId: string, toId: string) => {
     const from = nodes.find(n => n.id === fromId);
     const to = nodes.find(n => n.id === toId);
     
@@ -276,21 +257,26 @@ const GISMapping = ({ showNotification }: GISMappingProps) => {
     const powerLoss = distance * FIBER_LOSS_PER_KM;
     const cost = distance * FIBER_COST_PER_KM;
 
-    // Add to connections state
-    setConnections(prev => [...prev, {
+    const connection: NetworkConnection = {
       from: fromId,
       to: toId,
       distance,
       powerLoss,
       cost,
-    }]);
+    };
+
+    // Add to connections state
+    setConnections(prev => [...prev, connection]);
 
     // Draw line on map
     map.current.addSource(lineId, {
       type: 'geojson',
       data: {
         type: 'Feature',
-        properties: {},
+        properties: {
+          from: fromId,
+          to: toId,
+        },
         geometry: {
           type: 'LineString',
           coordinates: [
@@ -314,14 +300,72 @@ const GISMapping = ({ showNotification }: GISMappingProps) => {
         'line-width': 3,
       },
     });
-  };
 
-  const connectTwoNodes = (fromId: string, toId: string) => {
+    // Add click handler to the line
+    map.current.on('click', lineId, (e) => {
+      if (e.originalEvent.target instanceof HTMLElement) {
+        const rect = e.originalEvent.target.getBoundingClientRect();
+        setConnectionPopupPosition({
+          x: e.originalEvent.clientX - rect.left,
+          y: e.originalEvent.clientY - rect.top,
+        });
+      }
+      setSelectedConnection(connection);
+    });
+
+    // Change cursor on hover
+    map.current.on('mouseenter', lineId, () => {
+      if (map.current) {
+        map.current.getCanvas().style.cursor = 'pointer';
+      }
+    });
+
+    map.current.on('mouseleave', lineId, () => {
+      if (map.current) {
+        map.current.getCanvas().style.cursor = '';
+      }
+    });
+  }, [nodes]);
+
+  const connectTwoNodes = useCallback((fromId: string, toId: string) => {
     drawConnection(fromId, toId);
     showNotification('Nodes connected', 'success');
-  };
+  }, [drawConnection]);
 
-  const connectNodes = () => {
+  const selectNodeForConnection = useCallback((nodeId: string) => {
+    if (connectionMode !== 'manual') return;
+    
+    setSelectedNodesForConnection(prev => {
+      if (prev.includes(nodeId)) {
+        // Deselect
+        return prev.filter(id => id !== nodeId);
+      } else if (prev.length < 2) {
+        // Select (max 2 nodes)
+        const newSelection = [...prev, nodeId];
+        if (newSelection.length === 2) {
+          // Auto-connect when 2 nodes are selected
+          connectTwoNodes(newSelection[0], newSelection[1]);
+          return [];
+        }
+        return newSelection;
+      }
+      return prev;
+    });
+  }, [connectionMode, connectTwoNodes]);
+
+  const deleteConnection = useCallback((conn: NetworkConnection) => {
+    const layerId = `line-${conn.from}-${conn.to}`;
+    if (map.current?.getLayer(layerId)) {
+      map.current.removeLayer(layerId);
+      map.current.removeSource(layerId);
+    }
+    setConnections(prev => prev.filter(c => c.from !== conn.from || c.to !== conn.to));
+    setSelectedConnection(null);
+    setConnectionPopupPosition(null);
+    showNotification('Connection deleted', 'info');
+  }, []);
+
+  const connectNodes = useCallback(() => {
     if (nodes.length < 2) {
       showNotification('Add at least 2 nodes to create connections', 'info');
       return;
@@ -363,7 +407,7 @@ const GISMapping = ({ showNotification }: GISMappingProps) => {
     } else if (connectionMode === 'manual') {
       showNotification('Click on two nodes to connect them', 'info');
     }
-  };
+  }, [nodes, connections, connectionMode, drawConnection]);
 
   const totalDistance = connections.reduce((sum, conn) => sum + conn.distance, 0);
   const totalPowerLoss = connections.reduce((sum, conn) => sum + conn.powerLoss, 0);
@@ -485,6 +529,61 @@ const GISMapping = ({ showNotification }: GISMappingProps) => {
                   ? 'Select second node to connect' 
                   : 'Connecting nodes...'}
               </span>
+            </Card>
+          </div>
+        )}
+        
+        {/* Connection Details Popup */}
+        {selectedConnection && connectionPopupPosition && (
+          <div 
+            className="absolute z-20 pointer-events-auto"
+            style={{
+              left: `${connectionPopupPosition.x}px`,
+              top: `${connectionPopupPosition.y}px`,
+              transform: 'translate(-50%, -100%)',
+              marginTop: '-10px'
+            }}
+          >
+            <Card className="p-4 backdrop-blur-sm bg-background/95 shadow-xl border-2 border-primary min-w-[280px]">
+              <div className="flex justify-between items-start mb-3">
+                <h3 className="font-bold text-lg">Connection Details</h3>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-6 w-6 -mt-1 -mr-1"
+                  onClick={() => {
+                    setSelectedConnection(null);
+                    setConnectionPopupPosition(null);
+                  }}
+                >
+                  <X className="h-4 w-4" />
+                </Button>
+              </div>
+              
+              <div className="space-y-2 text-sm">
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Distance:</span>
+                  <span className="font-semibold">{selectedConnection.distance.toFixed(2)} km</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Power Loss:</span>
+                  <span className="font-semibold text-yellow-600">{selectedConnection.powerLoss.toFixed(2)} dB</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Cable Cost:</span>
+                  <span className="font-semibold text-green-600">${selectedConnection.cost.toLocaleString()}</span>
+                </div>
+              </div>
+              
+              <Button
+                variant="destructive"
+                size="sm"
+                className="w-full mt-4"
+                onClick={() => deleteConnection(selectedConnection)}
+              >
+                <X className="h-4 w-4 mr-2" />
+                Delete Connection
+              </Button>
             </Card>
           </div>
         )}
