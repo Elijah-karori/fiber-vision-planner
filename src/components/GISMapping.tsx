@@ -55,6 +55,8 @@ const GISMapping = ({ showNotification }: GISMappingProps) => {
   const [selectedCableType, setSelectedCableType] = useState<string>('adss-24');
   const [editingNode, setEditingNode] = useState<NetworkNode | null>(null);
   const [nodePopupPosition, setNodePopupPosition] = useState<{ x: number; y: number } | null>(null);
+  const [validationWarnings, setValidationWarnings] = useState<string[]>([]);
+  const [showValidation, setShowValidation] = useState(false);
   const markers = useRef<maplibregl.Marker[]>([]);
   const searchMarker = useRef<maplibregl.Marker | null>(null);
 
@@ -512,7 +514,157 @@ const GISMapping = ({ showNotification }: GISMappingProps) => {
     showNotification('Connection deleted', 'info');
   }, []);
 
+  const validateNetwork = useCallback(() => {
+    const warnings: string[] = [];
+    
+    // Find all OLTs and ONUs
+    const olts = nodes.filter(n => n.type === 'OLT');
+    const onus = nodes.filter(n => n.type === 'ONU');
+    const splitters = nodes.filter(n => n.type === 'Splitter');
+    
+    // Check if we have at least one OLT
+    if (olts.length === 0 && nodes.length > 0) {
+      warnings.push('⚠️ No OLT found - network requires at least one OLT as power source');
+    }
+    
+    // Check for isolated nodes (nodes with no connections)
+    nodes.forEach(node => {
+      const hasConnection = connections.some(
+        conn => conn.from === node.id || conn.to === node.id
+      );
+      if (!hasConnection && nodes.length > 1) {
+        warnings.push(`🔴 Isolated node: ${node.name} (${node.type}) has no connections`);
+      }
+    });
+    
+    // Build adjacency graph for path validation
+    const adjacencyList = new Map<string, Set<string>>();
+    nodes.forEach(node => adjacencyList.set(node.id, new Set()));
+    connections.forEach(conn => {
+      adjacencyList.get(conn.from)?.add(conn.to);
+      adjacencyList.get(conn.to)?.add(conn.from);
+    });
+    
+    // Check OLT-to-ONU paths using BFS
+    onus.forEach(onu => {
+      let hasPathToOlt = false;
+      
+      olts.forEach(olt => {
+        // BFS to find path from OLT to ONU
+        const queue = [olt.id];
+        const visited = new Set<string>([olt.id]);
+        
+        while (queue.length > 0) {
+          const current = queue.shift()!;
+          
+          if (current === onu.id) {
+            hasPathToOlt = true;
+            break;
+          }
+          
+          const neighbors = adjacencyList.get(current) || new Set();
+          neighbors.forEach(neighbor => {
+            if (!visited.has(neighbor)) {
+              visited.add(neighbor);
+              queue.push(neighbor);
+            }
+          });
+        }
+        
+        if (hasPathToOlt) return;
+      });
+      
+      if (!hasPathToOlt && olts.length > 0) {
+        warnings.push(`❌ No valid path from OLT to ONU: ${onu.name}`);
+      }
+    });
+    
+    // Validate power budget for each path from OLT to ONU
+    const MAX_POWER_BUDGET = 28; // dB - typical PON power budget
+    
+    olts.forEach(olt => {
+      onus.forEach(onu => {
+        // Calculate total power loss along the path using DFS
+        const visited = new Set<string>();
+        const minLoss = { value: Infinity };
+        
+        const dfs = (currentId: string, targetId: string, currentLoss: number) => {
+          if (currentId === targetId) {
+            minLoss.value = Math.min(minLoss.value, currentLoss);
+            return;
+          }
+          
+          visited.add(currentId);
+          
+          const currentNode = nodes.find(n => n.id === currentId);
+          if (!currentNode) return;
+          
+          // Add node's insertion loss
+          const nodeLoss = currentNode.loss || 0;
+          
+          connections.forEach(conn => {
+            let nextId: string | null = null;
+            let connLoss = 0;
+            
+            if (conn.from === currentId && !visited.has(conn.to)) {
+              nextId = conn.to;
+              connLoss = conn.powerLoss;
+            } else if (conn.to === currentId && !visited.has(conn.from)) {
+              nextId = conn.from;
+              connLoss = conn.powerLoss;
+            }
+            
+            if (nextId) {
+              dfs(nextId, targetId, currentLoss + nodeLoss + connLoss);
+            }
+          });
+          
+          visited.delete(currentId);
+        };
+        
+        dfs(olt.id, onu.id, 0);
+        
+        if (minLoss.value !== Infinity) {
+          if (minLoss.value > MAX_POWER_BUDGET) {
+            warnings.push(
+              `⚡ Power budget exceeded: ${olt.name} → ${onu.name} = ${minLoss.value.toFixed(2)} dB (max: ${MAX_POWER_BUDGET} dB)`
+            );
+          } else if (minLoss.value > MAX_POWER_BUDGET * 0.85) {
+            warnings.push(
+              `⚠️ Power budget warning: ${olt.name} → ${onu.name} = ${minLoss.value.toFixed(2)} dB (${((minLoss.value / MAX_POWER_BUDGET) * 100).toFixed(0)}% of max)`
+            );
+          }
+        }
+      });
+    });
+    
+    // Check for redundant splitters
+    splitters.forEach(splitter => {
+      const connCount = connections.filter(
+        conn => conn.from === splitter.id || conn.to === splitter.id
+      ).length;
+      
+      if (connCount < 2) {
+        warnings.push(`⚠️ Splitter ${splitter.name} has less than 2 connections - may be redundant`);
+      }
+    });
+    
+    setValidationWarnings(warnings);
+    setShowValidation(true);
+    
+    if (warnings.length === 0) {
+      showNotification('✅ Network validation passed - no issues found', 'success');
+    } else {
+      showNotification(`⚠️ Found ${warnings.length} validation issue(s)`, 'error');
+    }
+  }, [nodes, connections, showNotification]);
+
   const connectNodes = useCallback(() => {
+    if (connectionMode === 'manual') {
+      showNotification('In manual mode, click nodes directly to connect them', 'info');
+      return;
+    }
+    
     if (nodes.length < 2) {
       showNotification('Add at least 2 nodes to create connections', 'info');
       return;
@@ -551,10 +703,8 @@ const GISMapping = ({ showNotification }: GISMappingProps) => {
         }
       });
       showNotification(`Star topology created from ${centerOLT.name}`, 'success');
-    } else if (connectionMode === 'manual') {
-      showNotification('Click on two nodes to connect them', 'info');
     }
-  }, [nodes, connections, connectionMode, drawConnection]);
+  }, [nodes, connections, connectionMode, drawConnection, showNotification]);
 
   const totalDistance = connections.reduce((sum, conn) => sum + conn.distance, 0);
   const totalPowerLoss = connections.reduce((sum, conn) => sum + conn.powerLoss, 0);
@@ -639,9 +789,16 @@ const GISMapping = ({ showNotification }: GISMappingProps) => {
           <option value="manual">Manual Selection</option>
         </select>
         
-        <Button onClick={connectNodes} variant="outline">
+        {connectionMode !== 'manual' && (
+          <Button onClick={connectNodes} variant="outline">
+            <Zap size={18} className="mr-2" />
+            Connect Nodes
+          </Button>
+        )}
+        
+        <Button onClick={validateNetwork} variant="outline" className="border-primary">
           <Zap size={18} className="mr-2" />
-          {connectionMode === 'manual' ? 'Manual Mode' : 'Connect Nodes'}
+          Validate Network
         </Button>
         
         <Button
@@ -658,6 +815,8 @@ const GISMapping = ({ showNotification }: GISMappingProps) => {
                 map.current.removeSource(layerId);
               }
             });
+            setValidationWarnings([]);
+            setShowValidation(false);
             showNotification('Map cleared', 'info');
           }}
           variant="outline"
@@ -680,14 +839,69 @@ const GISMapping = ({ showNotification }: GISMappingProps) => {
         )}
         
         {/* Manual Connection Mode Indicator */}
-        {connectionMode === 'manual' && selectedNodesForConnection.length > 0 && (
+        {connectionMode === 'manual' && (
           <div className="absolute top-20 left-1/2 -translate-x-1/2 z-10 pointer-events-none">
-            <Card className="p-3 backdrop-blur-sm bg-background/95 shadow-lg border-2 border-blue-500">
+            <Card className="p-3 backdrop-blur-sm bg-background/95 shadow-lg border-2 border-primary">
               <span className="font-semibold">
-                {selectedNodesForConnection.length === 1 
-                  ? 'Select second node to connect' 
+                {selectedNodesForConnection.length === 0 
+                  ? '🔵 Manual Mode: Click nodes to connect them' 
+                  : selectedNodesForConnection.length === 1
+                  ? '🔵 Select second node to connect'
                   : 'Connecting nodes...'}
               </span>
+            </Card>
+          </div>
+        )}
+        
+        {/* Validation Warnings Panel */}
+        {showValidation && validationWarnings.length > 0 && (
+          <div className="absolute top-4 right-4 z-10 max-w-md pointer-events-auto">
+            <Card className="p-4 backdrop-blur-sm bg-background/95 shadow-xl border-2 border-destructive">
+              <div className="flex items-start justify-between mb-2">
+                <h3 className="font-bold text-lg">Network Validation Issues</h3>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setShowValidation(false)}
+                  className="h-6 w-6 p-0"
+                >
+                  <X size={16} />
+                </Button>
+              </div>
+              <div className="space-y-2 max-h-96 overflow-y-auto">
+                {validationWarnings.map((warning, index) => (
+                  <div 
+                    key={index} 
+                    className="p-2 rounded bg-destructive/10 text-sm border border-destructive/20"
+                  >
+                    {warning}
+                  </div>
+                ))}
+              </div>
+            </Card>
+          </div>
+        )}
+        
+        {/* Validation Success Panel */}
+        {showValidation && validationWarnings.length === 0 && (
+          <div className="absolute top-4 right-4 z-10 max-w-md pointer-events-auto">
+            <Card className="p-4 backdrop-blur-sm bg-background/95 shadow-xl border-2 border-primary">
+              <div className="flex items-start justify-between">
+                <div>
+                  <h3 className="font-bold text-lg text-primary">✅ Network Valid</h3>
+                  <p className="text-sm text-muted-foreground mt-1">
+                    All connections are properly configured with valid power budgets.
+                  </p>
+                </div>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setShowValidation(false)}
+                  className="h-6 w-6 p-0"
+                >
+                  <X size={16} />
+                </Button>
+              </div>
             </Card>
           </div>
         )}
