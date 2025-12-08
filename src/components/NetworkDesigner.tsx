@@ -93,12 +93,34 @@ const NetworkDesigner: React.FC<NetworkDesignerProps> = ({ showNotification, isP
         ...params,
         type: 'smoothstep',
         animated: true,
-        style: { stroke: cable.color, strokeWidth: 3 },
+        style: { 
+          stroke: cable.color, 
+          strokeWidth: 5,
+          filter: `drop-shadow(0 0 4px ${cable.color})`,
+        },
         data: { cableType: selectedCableType, ...cable },
-        label: `${cable.name}`,
-        labelStyle: { fill: cable.color, fontWeight: 600, fontSize: 10 },
-        labelBgStyle: { fill: 'white', fillOpacity: 0.9 },
-        labelBgPadding: [4, 2] as [number, number],
+        label: `${cable.name} • ${cable.cores} cores`,
+        labelStyle: { 
+          fill: '#1f2937', 
+          fontWeight: 700, 
+          fontSize: 11,
+          textShadow: '0 1px 2px rgba(0,0,0,0.1)',
+        },
+        labelBgStyle: { 
+          fill: 'white', 
+          fillOpacity: 0.95,
+          stroke: cable.color,
+          strokeWidth: 2,
+          rx: 6,
+          ry: 6,
+        },
+        labelBgPadding: [8, 6] as [number, number],
+        markerEnd: {
+          type: 'arrowclosed' as const,
+          color: cable.color,
+          width: 20,
+          height: 20,
+        },
       };
       setEdges((eds) => addEdge(newEdge, eds));
       showNotification(`Connected with ${cable.name}`);
@@ -264,15 +286,31 @@ const NetworkDesigner: React.FC<NetworkDesignerProps> = ({ showNotification, isP
       </div>
       
       {/* Cable Legend */}
-      <div className="flex flex-wrap gap-3 bg-white rounded-lg p-3 shadow">
-        <span className="text-sm font-semibold text-muted-foreground">Cable Types:</span>
+      <div className="flex flex-wrap gap-4 bg-white rounded-lg p-4 shadow-md border border-slate-200">
+        <span className="text-sm font-bold text-slate-700">Cable Types:</span>
         {Object.entries(CABLE_TYPES).map(([key, cable]) => (
-          <div key={key} className="flex items-center gap-1.5">
+          <div 
+            key={key} 
+            className={`flex items-center gap-2 px-3 py-1.5 rounded-full cursor-pointer transition-all ${
+              selectedCableType === key 
+                ? 'ring-2 ring-offset-1' 
+                : 'hover:bg-slate-50'
+            }`}
+            style={{ 
+              backgroundColor: selectedCableType === key ? `${cable.color}15` : 'transparent',
+              '--tw-ring-color': cable.color,
+            } as React.CSSProperties}
+            onClick={() => setSelectedCableType(key as CableTypeKey)}
+          >
             <div
-              className="w-6 h-1 rounded-full"
-              style={{ backgroundColor: cable.color }}
+              className="w-8 h-2 rounded-full shadow-sm"
+              style={{ 
+                backgroundColor: cable.color,
+                boxShadow: `0 0 6px ${cable.color}80`,
+              }}
             />
-            <span className="text-xs font-medium">{cable.name}</span>
+            <span className="text-xs font-semibold text-slate-700">{cable.name}</span>
+            <span className="text-xs text-slate-500">({cable.cores})</span>
           </div>
         ))}
       </div>
@@ -344,7 +382,7 @@ const NetworkDesigner: React.FC<NetworkDesignerProps> = ({ showNotification, isP
         </div>
 
         {/* React Flow Canvas */}
-        <div className="lg:col-span-3 bg-gradient-to-br from-gray-50 to-gray-100 rounded-xl overflow-hidden shadow-lg" style={{ height: '700px' }}>
+        <div className="lg:col-span-3 bg-gradient-to-br from-slate-100 to-slate-200 rounded-xl overflow-hidden shadow-lg border-2 border-slate-300" style={{ height: '700px' }}>
           <ReactFlow
             nodes={nodes}
             edges={edges}
@@ -355,15 +393,21 @@ const NetworkDesigner: React.FC<NetworkDesignerProps> = ({ showNotification, isP
             nodeTypes={nodeTypes}
             fitView
             className="bg-white"
+            defaultEdgeOptions={{
+              type: 'smoothstep',
+              animated: true,
+              style: { strokeWidth: 5 },
+            }}
           >
-            <Background color="#e2e8f0" gap={16} />
-            <Controls />
+            <Background color="#94a3b8" gap={20} size={2} />
+            <Controls className="bg-white rounded-lg shadow-lg border border-slate-200" />
             <MiniMap
               nodeColor={(node) => {
                 const equipment = node.data.equipment as Equipment;
                 return equipment.color;
               }}
-              className="bg-white border-2 border-border rounded-lg"
+              maskColor="rgba(0, 0, 0, 0.1)"
+              className="bg-white border-2 border-slate-300 rounded-lg shadow-lg"
             />
           </ReactFlow>
         </div>
