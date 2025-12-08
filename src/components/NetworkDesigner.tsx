@@ -19,6 +19,20 @@ import EquipmentLibrary from './EquipmentLibrary';
 import EquipmentNode from './EquipmentNode';
 import { supabase } from '@/integrations/supabase/client';
 
+// Cable type definitions with colors
+const CABLE_TYPES = {
+  'ADSS-12': { name: 'ADSS 12 Core', cores: 12, color: '#22c55e', lossPerKm: 0.25, costPerKm: 1200 },
+  'ADSS-24': { name: 'ADSS 24 Core', cores: 24, color: '#3b82f6', lossPerKm: 0.22, costPerKm: 1800 },
+  'ADSS-48': { name: 'ADSS 48 Core', cores: 48, color: '#8b5cf6', lossPerKm: 0.20, costPerKm: 2500 },
+  'ADSS-96': { name: 'ADSS 96 Core', cores: 96, color: '#ec4899', lossPerKm: 0.18, costPerKm: 3500 },
+  'Outdoor-6': { name: 'Outdoor Fiber 6 Core', cores: 6, color: '#f97316', lossPerKm: 0.28, costPerKm: 800 },
+  'Outdoor-12': { name: 'Outdoor Fiber 12 Core', cores: 12, color: '#eab308', lossPerKm: 0.25, costPerKm: 1000 },
+  'Drop-2': { name: 'Drop Cable 2 Core', cores: 2, color: '#06b6d4', lossPerKm: 0.35, costPerKm: 300 },
+  'Drop-4': { name: 'Drop Cable 4 Core', cores: 4, color: '#14b8a6', lossPerKm: 0.32, costPerKm: 450 },
+};
+
+type CableTypeKey = keyof typeof CABLE_TYPES;
+
 interface Equipment {
   id: string;
   name: string;
@@ -60,6 +74,7 @@ const NetworkDesigner: React.FC<NetworkDesignerProps> = ({ showNotification, isP
   const [isOptimizing, setIsOptimizing] = useState(false);
   const [optimizationResults, setOptimizationResults] = useState<any>(null);
   const [showOptimizationPanel, setShowOptimizationPanel] = useState(false);
+  const [selectedCableType, setSelectedCableType] = useState<CableTypeKey>('ADSS-12');
 
   const onNodesChange = useCallback(
     (changes: NodeChange[]) => setNodes((nds) => applyNodeChanges(changes, nds)),
@@ -73,10 +88,22 @@ const NetworkDesigner: React.FC<NetworkDesignerProps> = ({ showNotification, isP
 
   const onConnect = useCallback(
     (params: Connection) => {
-      setEdges((eds) => addEdge({ ...params, type: 'smoothstep', animated: true, style: { stroke: '#6366f1', strokeWidth: 3 } }, eds));
-      showNotification('Elements connected');
+      const cable = CABLE_TYPES[selectedCableType];
+      const newEdge = {
+        ...params,
+        type: 'smoothstep',
+        animated: true,
+        style: { stroke: cable.color, strokeWidth: 3 },
+        data: { cableType: selectedCableType, ...cable },
+        label: `${cable.name}`,
+        labelStyle: { fill: cable.color, fontWeight: 600, fontSize: 10 },
+        labelBgStyle: { fill: 'white', fillOpacity: 0.9 },
+        labelBgPadding: [4, 2] as [number, number],
+      };
+      setEdges((eds) => addEdge(newEdge, eds));
+      showNotification(`Connected with ${cable.name}`);
     },
-    [showNotification]
+    [showNotification, selectedCableType]
   );
 
   const onNodeClick = useCallback((_event: React.MouseEvent, node: Node) => {
@@ -178,7 +205,7 @@ const NetworkDesigner: React.FC<NetworkDesignerProps> = ({ showNotification, isP
   return (
     <div className="space-y-6">
       <div className="flex justify-between items-center flex-wrap gap-4">
-        <div className="flex gap-2 flex-wrap">
+        <div className="flex gap-2 flex-wrap items-center">
           <button
             onClick={() => setShowEquipmentLibrary(true)}
             className="px-6 py-3 bg-primary text-white rounded-lg font-semibold flex items-center gap-2 hover:shadow-lg transition-all"
@@ -186,6 +213,27 @@ const NetworkDesigner: React.FC<NetworkDesignerProps> = ({ showNotification, isP
             <Cable size={20} />
             Add Equipment
           </button>
+          
+          {/* Cable Type Selector */}
+          <div className="flex items-center gap-2 bg-white rounded-lg px-3 py-2 border-2 border-border">
+            <Cable size={16} className="text-muted-foreground" />
+            <select
+              value={selectedCableType}
+              onChange={(e) => setSelectedCableType(e.target.value as CableTypeKey)}
+              className="bg-transparent text-sm font-medium focus:outline-none cursor-pointer"
+            >
+              {Object.entries(CABLE_TYPES).map(([key, cable]) => (
+                <option key={key} value={key}>
+                  {cable.name} ({cable.cores} cores)
+                </option>
+              ))}
+            </select>
+            <div
+              className="w-4 h-4 rounded-full border-2 border-white shadow"
+              style={{ backgroundColor: CABLE_TYPES[selectedCableType].color }}
+            />
+          </div>
+          
           <button
             onClick={optimizeNetwork}
             disabled={isOptimizing || nodes.length === 0}
@@ -213,6 +261,20 @@ const NetworkDesigner: React.FC<NetworkDesignerProps> = ({ showNotification, isP
             Export
           </button>
         </div>
+      </div>
+      
+      {/* Cable Legend */}
+      <div className="flex flex-wrap gap-3 bg-white rounded-lg p-3 shadow">
+        <span className="text-sm font-semibold text-muted-foreground">Cable Types:</span>
+        {Object.entries(CABLE_TYPES).map(([key, cable]) => (
+          <div key={key} className="flex items-center gap-1.5">
+            <div
+              className="w-6 h-1 rounded-full"
+              style={{ backgroundColor: cable.color }}
+            />
+            <span className="text-xs font-medium">{cable.name}</span>
+          </div>
+        ))}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
